@@ -2,6 +2,18 @@
 
 PowerShell에서 웹 페이지 URL을 입력하면 렌더링한 페이지 전체를 여러 장의 A4 PDF로 저장하는 Python 도구입니다. 기본 저장 위치는 Windows의 다운로드 폴더 아래 `WEBSCRAP`이며, 폴더는 자동 생성됩니다. 제목·시간·고유 번호로 파일명을 만들어 기존 PDF를 덮어쓰지 않습니다.
 
+## WEBSCRAPALL: 네이버 카페 게시판 전체 PDF
+
+같은 `WEBSCRAP` 폴더에, 네이버 카페 게시판(메뉴)의 글을 **글마다 PDF 하나씩** 저장하는 `webscrapall.py`가 함께 들어 있습니다. 같은 Chrome 프로필과 같은 저장 위치를 쓰고, 공지는 빼고 1페이지부터 끝 페이지까지 받습니다.
+
+```powershell
+.\install-webscrapall.ps1
+.\open-chrome.ps1   # 네이버 로그인 후 Chrome 은 열어 둡니다
+WEBSCRAPALL "https://cafe.naver.com/f-e/cafes/12345678/menus/98765"
+```
+
+자세한 사용법·옵션·문제 해결은 [README-webscrapall.md](README-webscrapall.md)를 보세요.
+
 ## Windows 설치
 
 Python 3.10 이상을 설치하세요(`py` 실행기 포함). 이 저장소 폴더에서 PowerShell로 한 번 실행합니다.
