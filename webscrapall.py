@@ -17,6 +17,16 @@ from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
 
 from webscrap import AccessRequired, downloads_folder, notify
+from naver_premium import (
+    PREMIUM_CONTENT_SELECTOR,
+    PremiumError,
+    collect_premium_articles,
+    is_paywall_blocked,
+    is_premium_url,
+    parse_premium_target,
+    premium_folder_name,
+    premium_print_css,
+)
 
 API_ROOT = "https://apis.naver.com/cafe-web"
 BOARD_API = API_ROOT + "/cafe-boardlist-api/v1/cafes/{cafe_id}/menus/{menu_id}/articles"
@@ -484,7 +494,7 @@ def scroll_through(page, seconds=25):
         pass
 
 
-def apply_print_css(page, with_comments=False):
+def apply_print_css(page, with_comments=False, css_text=None):
     try:
         page.evaluate("""(css) => {
             let style = document.getElementById('webscrapall-print');
@@ -494,7 +504,7 @@ def apply_print_css(page, with_comments=False):
                 document.head.appendChild(style);
             }
             style.textContent = css;
-        }""", print_css(with_comments))
+        }""", css_text if css_text is not None else print_css(with_comments))
     except Exception:
         pass
 
@@ -627,12 +637,70 @@ def save_articles(page, articles, cafe_id, destination, args, template=None):
     return saved, skipped, failed
 
 
+def save_premium_articles(page, articles, destination, args):
+    """네이버 프리미엄콘텐츠 글마다 PDF 를 만들어 저장하고 결과를 요약해 돌려준다."""
+    saved, skipped, failed = [], [], []
+    total = len(articles)
+    for index, article in enumerate(articles, start=1):
+        existing = None if args.force else find_existing_pdf(destination, article["id"])
+        name = article_filename(article["id"], article["title"], article["written_at"])
+        if existing is not None:
+            skipped.append((article["id"], existing))
+            print(f"[{index}/{total}] {article['id']} 건너뜀 (이미 있음) {existing.name}", flush=True)
+            continue
+        print(f"[{index}/{total}] {article['id']} {sanitize_filename(article['title'], 40)}", flush=True)
+        attempt = 0
+        while True:
+            attempt += 1
+            try:
+                response = page.goto(article["url"], wait_until="domcontentloaded", timeout=60000)
+                if response is not None and response.status >= 400 and response.status != 404:
+                    raise PremiumError(f"HTTP {response.status}: {article['url']}")
+                host = (urlsplit(page.url).hostname or "").lower()
+                if host in {"nid.naver.com", "login.naver.com"}:
+                    raise AccessRequired("네이버 로그인이 필요합니다. open-chrome.ps1 로 연 Chrome 에서 로그인하세요.")
+                page.wait_for_selector(PREMIUM_CONTENT_SELECTOR, timeout=15000)
+                page.wait_for_timeout(500)
+                if is_paywall_blocked(page):
+                    skipped.append((article["id"], "paywall"))
+                    print("    건너뜀 (미구독 유료 잠금)", flush=True)
+                    break
+                if args.clean:
+                    apply_print_css(page, args.with_comments, css_text=premium_print_css(args.with_comments))
+                try:
+                    page.emulate_media(media="screen")
+                except Exception:
+                    pass
+                scroll_through(page, seconds=args.scroll_seconds)
+                page.evaluate("window.scrollTo(0, 0)")
+                path = destination / name
+                print_to_pdf(page, path)
+                size = path.stat().st_size
+                if size < 1024:
+                    raise PremiumError(f"PDF 가 비었습니다 ({size} bytes)")
+                saved.append((article["id"], path))
+                print(f"    저장: {path}", flush=True)
+                break
+            except AccessRequired:
+                raise
+            except Exception as error:
+                if attempt >= 2:
+                    failed.append((article["id"], str(error)))
+                    print(f"    실패: {error}", file=sys.stderr, flush=True)
+                    break
+                print(f"    다시 시도합니다: {error}", file=sys.stderr, flush=True)
+                time.sleep(2)
+        if args.delay:
+            time.sleep(args.delay)
+    return saved, skipped, failed
+
+
 # ---------------------------------------------------------------- 실행
 
 def build_parser():
     parser = argparse.ArgumentParser(
-        description="네이버 카페 게시판(메뉴)의 글을 모두 각각의 PDF 로 저장합니다.")
-    parser.add_argument("url", nargs="?", help="네이버 카페 게시판(메뉴) 주소")
+        description="네이버 카페 게시판(메뉴) 또는 네이버 프리미엄콘텐츠 채널의 글을 모두 각각의 PDF 로 저장합니다.")
+    parser.add_argument("url", nargs="?", help="네이버 카페 게시판(메뉴) 또는 프리미엄콘텐츠 채널 주소")
     parser.add_argument("--output-dir", type=Path, help="저장 폴더 (기본: Downloads/WEBSCRAP)")
     parser.add_argument("--cdp-port", type=int, default=9222, help="Chrome 원격 디버깅 포트 (기본: 9222)")
     parser.add_argument("--login", action="store_true", help="연결된 Chrome 에 네이버 로그인 탭을 연다")
@@ -703,6 +771,48 @@ def ask(message, default=""):
         raise CafeError("이 창에서 입력을 받을 수 없습니다. 옵션(--yes, --limit 등)으로 지정해 실행하세요.") from error
 
 
+def run_premium(page, args, log):
+    target = parse_premium_target(args.url)
+    if not target.get("cp_id") or not target.get("channel_id"):
+        raise PremiumError(
+            "네이버 프리미엄콘텐츠 채널 주소를 확인해 주세요. "
+            "예: https://contents.premium.naver.com/채널/서브채널/contents"
+        )
+    if target.get("content_id"):
+        log("개별 글 주소가 입력되어 채널 전체 목록에서 글을 모읍니다...")
+    log("프리미엄콘텐츠 글 목록을 모으는 중입니다 (무한 스크롤)...")
+    articles, channel_name, category_name = collect_premium_articles(
+        page, target, limit=args.limit, sort_by=args.sort, log=log
+    )
+    if not articles:
+        log("수집된 콘텐츠가 없습니다.")
+        return [], [], []
+
+    root = Path(args.output_dir) if args.output_dir else downloads_folder() / "WEBSCRAP"
+    folder = premium_folder_name(channel_name, category_name, target, sanitize_filename)
+    destination = root if args.no_subfolder else root / folder
+    log(f"채널: {channel_name or target['channel_id']} / 콘텐츠 {len(articles)}개 / 저장 위치: {destination}")
+
+    if args.dry_run:
+        for index, article in enumerate(articles, start=1):
+            when = article["written_at"].strftime("%Y-%m-%d") if article["written_at"] else "-"
+            lock = " [잠금]" if article.get("locked") else ""
+            print(f"{index:4d}. {article['id']} {when}{lock} {article['title'][:60]}", flush=True)
+        return [], [], []
+
+    if len(articles) > 500 and not args.yes:
+        if not sys.stdin.isatty():
+            raise PremiumError(
+                f"글이 {len(articles)}개입니다. 계속하려면 --yes 를 붙이거나 --limit 으로 수를 줄이세요.")
+        answer = ask(f"글이 {len(articles)}개입니다. 모두 PDF 로 만들까요? [y/N] ").strip().lower()
+        if answer not in {"y", "yes"}:
+            print("취소했습니다.")
+            return [], [], []
+
+    destination.mkdir(parents=True, exist_ok=True)
+    return save_premium_articles(page, articles, destination, args)
+
+
 def run(args):
     if not args.url and not args.login:
         raise SystemExit("URL 이 필요합니다. 예: WEBSCRAPALL \"https://cafe.naver.com/f-e/cafes/12345678/menus/123\"")
@@ -726,59 +836,64 @@ def run(args):
                 print("Chrome 은 열린 채로 둡니다. 게시판 주소로 다시 실행하세요.")
                 return 0
         try:
-            target = resolve_target(page, args.url, log)
-            cafe_id = target["cafe_id"]
-            menu_id = target.get("menu_id") or 0
-            info = cafe_info(context_fetcher(context), cafe_id)
-            cafe_name = info.get("cafeName") or ""
+            if is_premium_url(args.url):
+                saved, skipped, failed = run_premium(page, args, log)
+                if args.dry_run or (not saved and not skipped and not failed):
+                    return 0
+            else:
+                target = resolve_target(page, args.url, log)
+                cafe_id = target["cafe_id"]
+                menu_id = target.get("menu_id") or 0
+                info = cafe_info(context_fetcher(context), cafe_id)
+                cafe_name = info.get("cafeName") or ""
 
-            log(f"카페: {cafe_name or cafe_id} / 게시판: menu {menu_id}")
-            log("글 목록을 모으는 중입니다...")
-            fetch_json = context_fetcher(context)
-            try:
-                articles = collect_articles(
-                    fetch_json, cafe_id, menu_id,
-                    start_page=args.start_page, end_page=args.end_page,
-                    limit=args.limit, sort_by=args.sort, log=log)
-            except CafeError as error:
-                log(f"게시판 API 를 쓰지 못했습니다({error}). 화면에서 직접 모읍니다...")
-                articles = collect_articles_from_dom(
-                    page, args.url, start_page=args.start_page,
-                    end_page=args.end_page, limit=args.limit, log=log)
+                log(f"카페: {cafe_name or cafe_id} / 게시판: menu {menu_id}")
+                log("글 목록을 모으는 중입니다...")
+                fetch_json = context_fetcher(context)
+                try:
+                    articles = collect_articles(
+                        fetch_json, cafe_id, menu_id,
+                        start_page=args.start_page, end_page=args.end_page,
+                        limit=args.limit, sort_by=args.sort, log=log)
+                except CafeError as error:
+                    log(f"게시판 API 를 쓰지 못했습니다({error}). 화면에서 직접 모읍니다...")
+                    articles = collect_articles_from_dom(
+                        page, args.url, start_page=args.start_page,
+                        end_page=args.end_page, limit=args.limit, log=log)
 
-            if not articles:
-                log("일반 게시글이 없습니다. (공지는 제외합니다)")
-                return 0
-
-            menu_name = ""
-            for article in articles:
-                if article.get("menu_name"):
-                    menu_name = article["menu_name"]
-                    break
-
-            root = Path(args.output_dir) if args.output_dir else downloads_folder() / "WEBSCRAP"
-            destination = root if args.no_subfolder else root / menu_folder_name(cafe_name, menu_name, menu_id)
-            log(f"게시글 {len(articles)}개 (공지 제외) / 저장 위치: {destination}")
-
-            if args.dry_run:
-                for index, article in enumerate(articles, start=1):
-                    when = article["written_at"].strftime("%Y-%m-%d") if article["written_at"] else "-"
-                    print(f"{index:4d}. {article['id']} {when} {article['title'][:60]}", flush=True)
-                return 0
-
-            if len(articles) > 500 and not args.yes:
-                if not sys.stdin.isatty():
-                    raise CafeError(
-                        f"글이 {len(articles)}개입니다. 계속하려면 --yes 를 붙이거나 --limit 으로 수를 줄이세요.")
-                answer = ask(f"글이 {len(articles)}개입니다. 모두 PDF 로 만들까요? [y/N] ").strip().lower()
-                if answer not in {"y", "yes"}:
-                    print("취소했습니다.")
+                if not articles:
+                    log("일반 게시글이 없습니다. (공지는 제외합니다)")
                     return 0
 
-            destination.mkdir(parents=True, exist_ok=True)
-            saved, skipped, failed = save_articles(
-                page, articles, cafe_id, destination, args,
-                template=preset_direct_url(args.url, cafe_id))
+                menu_name = ""
+                for article in articles:
+                    if article.get("menu_name"):
+                        menu_name = article["menu_name"]
+                        break
+
+                root = Path(args.output_dir) if args.output_dir else downloads_folder() / "WEBSCRAP"
+                destination = root if args.no_subfolder else root / menu_folder_name(cafe_name, menu_name, menu_id)
+                log(f"게시글 {len(articles)}개 (공지 제외) / 저장 위치: {destination}")
+
+                if args.dry_run:
+                    for index, article in enumerate(articles, start=1):
+                        when = article["written_at"].strftime("%Y-%m-%d") if article["written_at"] else "-"
+                        print(f"{index:4d}. {article['id']} {when} {article['title'][:60]}", flush=True)
+                    return 0
+
+                if len(articles) > 500 and not args.yes:
+                    if not sys.stdin.isatty():
+                        raise CafeError(
+                            f"글이 {len(articles)}개입니다. 계속하려면 --yes 를 붙이거나 --limit 으로 수를 줄이세요.")
+                    answer = ask(f"글이 {len(articles)}개입니다. 모두 PDF 로 만들까요? [y/N] ").strip().lower()
+                    if answer not in {"y", "yes"}:
+                        print("취소했습니다.")
+                        return 0
+
+                destination.mkdir(parents=True, exist_ok=True)
+                saved, skipped, failed = save_articles(
+                    page, articles, cafe_id, destination, args,
+                    template=preset_direct_url(args.url, cafe_id))
         finally:
             try:
                 page.close()
@@ -805,7 +920,7 @@ def main(argv=None):
         print(f"WEBSCRAPALL: {error}", file=sys.stderr)
         notify(str(error))
         return 1
-    except (CafeError, OSError) as error:
+    except (CafeError, PremiumError, OSError) as error:
         print(f"WEBSCRAPALL failed: {error}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:

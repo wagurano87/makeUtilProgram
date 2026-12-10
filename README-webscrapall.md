@@ -1,7 +1,7 @@
 # WEBSCRAPALL
 
-네이버 카페 **게시판(메뉴) 주소** 하나를 넣으면 그 게시판의 글을 **1페이지부터 끝 페이지까지 모두** 찾아,
-글마다 A4 PDF 파일 하나씩 만들어 저장하는 도구입니다. 공지 글은 제외합니다.
+네이버 카페 **게시판(메뉴) 주소** 또는 **네이버 프리미엄콘텐츠 채널 주소** 하나를 넣으면 그 안의 글을 **처음부터 끝까지 모두** 찾아,
+글마다 A4 PDF 파일 하나씩 만들어 저장하는 도구입니다. (카페 공지 글 및 미구독 유료 잠금 글은 제외합니다.)
 
 - 저장 위치는 `WEBSCRAP` 과 똑같이 Windows 다운로드 폴더 아래 `WEBSCRAP` 이고, 게시판 이름으로 하위 폴더를 만듭니다.
 - `WEBSCRAP` 과 똑같이 **원격 디버깅이 켜진 Chrome**(`open-chrome.ps1`)의 네이버 로그인 상태를 사용합니다.
@@ -59,8 +59,11 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
 | `https://cafe.naver.com/ArticleList.nhn?search.clubid=…&search.menuid=…` | 그 게시판 전체 (구버전 주소) |
 | `https://cafe.naver.com/{카페주소}` | 카페의 전체글 게시판 |
 | 브라우저 주소창의 `?page=2` 같은 꼬리표 | 무시하고 1페이지부터 |
+| `https://contents.premium.naver.com/{cp}/{채널}/contents` | 네이버 프리미엄콘텐츠 채널 전체 글 |
+| `https://contents.premium.naver.com/{cp}/{채널}/contents?categoryId=…` | 프리미엄콘텐츠 특정 카테고리 전체 글 |
 
-구버전 카페(`iframe#cafe_main`)와 신버전 카페를 모두 처리합니다.
+구버전 카페(`iframe#cafe_main`), 신버전 카페, 그리고 네이버 프리미엄콘텐츠(무한 스크롤 목록)를 모두 처리합니다.
+프리미엄콘텐츠의 경우 Chrome 에 로그인된 계정이 구독 중인 유료/무료 글은 PDF 로 저장하고, 미구독 잠금 글은 건너뜁니다.
 
 ## 저장 규칙
 
