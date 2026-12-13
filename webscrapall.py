@@ -1,8 +1,10 @@
-"""Save every post in a Naver Cafe board (menu) to its own PDF under Downloads/WEBSCRAP.
+"""Save every post in a Naver Cafe board (menu) to its own PDF under the Google Drive WEBSCRAP folder.
 
-같은 폴더의 webscrap.py 와 같은 방식으로 동작합니다.
+같은 폴더의 webscrap.py 와 **같은 output_folder()** 로 상세 저장 위치를 정합니다.
+- 두 도구 모두 구글 드라이브의 '내 드라이브\\WEBSCRAP' 에 저장합니다.
+  (구글 드라이브를 찾지 못할 때만 다운로드 폴더\\WEBSCRAP 으로 떨어집니다.)
 - 이미 실행 중인, 원격 디버깅이 켜진 Chrome(open-chrome.ps1)의 로그인 상태를 사용합니다.
-- 저장 위치도 webscrap 과 같은 Downloads/WEBSCRAP 이며, 게시판별 하위 폴더를 만듭니다.
+- 카페·프리미엄콘텐츠 채널별로 하위 폴더를 만듭니다.
 - headed Chrome 에서도 PDF 가 만들어지도록 CDP Page.printToPDF 를 사용합니다.
 """
 
@@ -16,7 +18,7 @@ import time
 from datetime import datetime
 from urllib.parse import parse_qs, urlsplit
 
-from webscrap import AccessRequired, downloads_folder, notify
+from webscrap import AccessRequired, notify, output_folder
 from naver_premium import (
     PREMIUM_CONTENT_SELECTOR,
     PremiumError,
@@ -86,6 +88,13 @@ def print_css(with_comments=False):
 
 class CafeError(RuntimeError):
     pass
+
+
+def target_root(args):
+    """저장 루트와 그 근거. --output-dir 이 있으면 그것을 먼저 쓴다."""
+    if getattr(args, "output_dir", None):
+        return Path(args.output_dir), "--output-dir 옵션"
+    return output_folder()
 
 
 # ---------------------------------------------------------------- 파일 이름/경로
@@ -701,7 +710,7 @@ def build_parser():
     parser = argparse.ArgumentParser(
         description="네이버 카페 게시판(메뉴) 또는 네이버 프리미엄콘텐츠 채널의 글을 모두 각각의 PDF 로 저장합니다.")
     parser.add_argument("url", nargs="?", help="네이버 카페 게시판(메뉴) 또는 프리미엄콘텐츠 채널 주소")
-    parser.add_argument("--output-dir", type=Path, help="저장 폴더 (기본: Downloads/WEBSCRAP)")
+    parser.add_argument("--output-dir", type=Path, help="저장 폴더 (기본: 구글 드라이브 내 드라이브\\WEBSCRAP)")
     parser.add_argument("--cdp-port", type=int, default=9222, help="Chrome 원격 디버깅 포트 (기본: 9222)")
     parser.add_argument("--login", action="store_true", help="연결된 Chrome 에 네이버 로그인 탭을 연다")
     parser.add_argument("--limit", type=int, default=0, help="최대 글 수 (기본: 제한 없음)")
@@ -716,6 +725,7 @@ def build_parser():
     parser.add_argument("--delay", type=float, default=1.0, help="글 사이 대기 초 (기본: 1)")
     parser.add_argument("--scroll-seconds", type=float, default=25, help="글마다 스크롤 최대 시간 (기본: 25)")
     parser.add_argument("--yes", action="store_true", help="글 수가 많아도 묻지 않고 진행한다")
+    parser.add_argument("--where", action="store_true", help="저장 폴더만 확인하고 끝낸다")
     parser.set_defaults(clean=True)
     return parser
 
@@ -788,10 +798,11 @@ def run_premium(page, args, log):
         log("수집된 콘텐츠가 없습니다.")
         return [], [], []
 
-    root = Path(args.output_dir) if args.output_dir else downloads_folder() / "WEBSCRAP"
+    root, source = target_root(args)
     folder = premium_folder_name(channel_name, category_name, target, sanitize_filename)
     destination = root if args.no_subfolder else root / folder
-    log(f"채널: {channel_name or target['channel_id']} / 콘텐츠 {len(articles)}개 / 저장 위치: {destination}")
+    log(f"채널: {channel_name or target['channel_id']} / 콘텐츠 {len(articles)}개")
+    log(f"저장 위치: {destination} [{source}]")
 
     if args.dry_run:
         for index, article in enumerate(articles, start=1):
@@ -871,9 +882,10 @@ def run(args):
                         menu_name = article["menu_name"]
                         break
 
-                root = Path(args.output_dir) if args.output_dir else downloads_folder() / "WEBSCRAP"
+                root, source = target_root(args)
                 destination = root if args.no_subfolder else root / menu_folder_name(cafe_name, menu_name, menu_id)
-                log(f"게시글 {len(articles)}개 (공지 제외) / 저장 위치: {destination}")
+                log(f"게시글 {len(articles)}개 (공지 제외)")
+                log(f"저장 위치: {destination} [{source}]")
 
                 if args.dry_run:
                     for index, article in enumerate(articles, start=1):
@@ -914,6 +926,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.limit < 0 or args.start_page < 1 or (args.end_page and args.end_page < args.start_page):
         parser.error("--limit, --start-page, --end-page 값을 확인하세요.")
+    if args.where:
+        folder, source = output_folder()
+        print(f"{folder}  [{source}]")
+        return 0
     try:
         return run(args)
     except AccessRequired as error:

@@ -1,10 +1,31 @@
 # WEBSCRAP
 
-PowerShell에서 웹 페이지 URL을 입력하면 렌더링한 페이지 전체를 여러 장의 A4 PDF로 저장하는 Python 도구입니다. 기본 저장 위치는 Windows의 다운로드 폴더 아래 `WEBSCRAP`이며, 폴더는 자동 생성됩니다. 제목·시간·고유 번호로 파일명을 만들어 기존 PDF를 덮어쓰지 않습니다.
+PowerShell에서 웹 페이지 URL을 입력하면 렌더링한 페이지 전체를 여러 장의 A4 PDF로 저장하는 Python 도구입니다. 기본 저장 위치는 **구글 드라이브의 `내 드라이브\WEBSCRAP`** 폴더이며, 폴더는 자동 생성됩니다. 구글 드라이브 데스크톱을 찾지 못하면 다운로드 폴더 아래 `WEBSCRAP` 을 씁니다. 제목·시간·고유 번호로 파일명을 만들어 기존 PDF를 덮어쓰지 않습니다.
+
+## 저장 위치 (구글 드라이브)
+
+`WEBSCRAP` 과 `WEBSCRAPALL` 은 **`output_folder()` 하나로 저장 위치를 정합니다.** 두 도구가 서로 다른 폴더에 저장하는 일이 없도록, 어느 쪽을 실행해도 아래 순서로 한 곳을 고릅니다.
+
+1. `WEBSCRAP_OUTPUT_DIR` 환경 변수 — 저장 폴더를 그대로 지정합니다.
+2. `WEBSCRAP_DRIVE_DIR` 환경 변수 — 구글 드라이브 `내 드라이브` 위치를 직접 알려 줍니다 (`WEBSCRAP` 하위 폴더를 붙여 씁니다).
+3. 구글 드라이브 데스크톱의 `내 드라이브` 폴더를 찾아 그 안의 `WEBSCRAP` 에 저장합니다.
+   `%USERPROFILE%\Google Drive\내 드라이브`, `%USERPROFILE%\Google Drive\My Drive`, `내 드라이브`, `My Drive`,
+   그리고 드라이브 문자로 마운트된 `G:\내 드라이브` 같은 경로를 확인합니다.
+4. 위를 모두 찾지 못할 때만 다운로드 폴더(바탕화면·문서처럼 클라우드 동기화가 걸린 폴더) 아래 `WEBSCRAP` 을 씁니다.
+
+어디에 저장될지는 실행 전에 확인할 수 있습니다.
+
+```powershell
+WEBSCRAP --where
+WEBSCRAPALL --where
+```
+
+두 명령이 **같은 경로**를 보여 주면 정상입니다. 구글 드라이브를 찾지 못했다는 표시가 나오면
+`WEBSCRAP_DRIVE_DIR` 로 위치를 지정하거나 `--output-dir` 로 저장 폴더를 정하면 됩니다.
 
 ## WEBSCRAPALL: 네이버 카페 게시판 전체 PDF
 
-같은 `WEBSCRAP` 폴더에, 네이버 카페 게시판(메뉴)의 글을 **글마다 PDF 하나씩** 저장하는 `webscrapall.py`가 함께 들어 있습니다. 같은 Chrome 프로필과 같은 저장 위치를 쓰고, 공지는 빼고 1페이지부터 끝 페이지까지 받습니다.
+같은 폴더에, 네이버 카페 게시판(메뉴)의 글을 **글마다 PDF 하나씩** 저장하는 `webscrapall.py`가 함께 들어 있습니다. 같은 Chrome 프로필과 같은 저장 위치(위의 `output_folder()`)를 쓰고, 공지는 빼고 1페이지부터 끝 페이지까지 받습니다.
 
 ```powershell
 .\install-webscrapall.ps1
@@ -36,6 +57,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
 ```powershell
 WEBSCRAP "https://example.com"
 WEBSCRAP "https://example.com" --output-dir "D:\PDF"
+WEBSCRAP --where
 ```
 
 성공하면 저장 경로가 출력됩니다. 실패하면 오류 메시지와 종료 코드 1을 반환합니다. 프로필을 변경하지 않고 실행하려면:
@@ -96,4 +118,4 @@ PLAYWRIGHT_BROWSERS_PATH=0 .venv/bin/python -m playwright install chromium
 
 원격 디버깅은 로그인된 브라우저를 제어할 수 있는 통로이며 별도의 비밀번호 인증이 없습니다. 같은 PC의 다른 프로그램이 접근할 수 있으므로 신뢰하는 개인 PC에서 사용하고, 작업이 끝나면 전용 Chrome 창을 모두 닫으세요. PowerShell만 닫으면 Chrome이 계속 실행될 수 있습니다. 포트를 외부에 공개하거나 포트 포워딩하지 마세요. 전용 Chrome에서는 필요한 사이트만 사용하고 Chrome과 Python을 최신 상태로 유지하세요.
 
-현재 프로그램에는 로그인 정보나 PDF를 별도 서버로 업로드하는 기능이 없습니다. Chrome은 대상 사이트와 페이지가 사용하는 서버에 접속하며, 다운로드 폴더의 클라우드 동기화 설정에 따라 PDF가 별도로 동기화될 수 있습니다.
+현재 프로그램에는 로그인 정보나 PDF를 별도 서버로 업로드하는 기능이 없습니다. PDF는 위에서 고른 로컬 폴더에 저장되고, 그 폴더가 구글 드라이브 안이거나 클라우드 동기화가 걸린 폴더이면 클라우드로 함께 동기화됩니다.

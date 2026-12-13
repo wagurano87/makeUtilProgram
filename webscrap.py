@@ -1,4 +1,11 @@
-"""Save a rendered web page to Downloads/WEBSCRAP as a PDF."""
+"""Save a rendered web page to the Google Drive WEBSCRAP folder as a PDF.
+
+저장 위치는 webscrapall.py 와 똑같이 output_folder() 하나로 정한다.
+1) WEBSCRAP_OUTPUT_DIR 환경 변수 (저장 폴더를 그대로 지정)
+2) WEBSCRAP_DRIVE_DIR 환경 변수 (구글 드라이브 '내 드라이브' 위치를 지정)
+3) 구글 드라이브 데스크톱의 '내 드라이브' 폴더 + \\WEBSCRAP
+4) 위를 찾지 못하면 다운로드 폴더 + \\WEBSCRAP
+"""
 
 import argparse
 import ctypes
@@ -90,11 +97,115 @@ def downloads_folder():
     return Path.home() / "Downloads"
 
 
+FOLDER_NAME = "WEBSCRAP"
+MY_DRIVE_NAMES = ("내 드라이브", "My Drive", "MyDrive")
+GOOGLE_DRIVE_LABELS = {"google drive", "구글 드라이브"}
+
+
+def _google_drive_volume_roots():
+    """구글 드라이브 데스크톱이 드라이브 문자로 마운트한 경우 그 안의 '내 드라이브'를 찾는다.
+
+    네트워크 드라이브는 빼고 고정 드라이브만 확인해, 응답이 없는 드라이브에서 멈추지 않게 한다.
+    """
+    if os.name != "nt":
+        return
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetVolumeInformationW.argtypes = [
+            ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32,
+            ctypes.POINTER(ctypes.c_uint32), ctypes.POINTER(ctypes.c_uint32),
+            ctypes.POINTER(ctypes.c_uint32), ctypes.c_wchar_p, ctypes.c_uint32]
+        kernel32.GetVolumeInformationW.restype = ctypes.c_int
+        drive_mask = kernel32.GetLogicalDrives()
+        drive_type = kernel32.GetDriveTypeW
+    except (OSError, AttributeError):
+        return
+    for index in range(26):
+        if not drive_mask & (1 << index):
+            continue
+        root = f"{chr(65 + index)}:\\"
+        try:
+            if drive_type(root) != 3:  # DRIVE_FIXED 만 확인
+                continue
+            label = ctypes.create_unicode_buffer(261)
+            ok = kernel32.GetVolumeInformationW(
+                root, label, 261, None, None, None, None, 0)
+        except OSError:
+            continue
+        if not ok or label.value.strip().casefold() not in GOOGLE_DRIVE_LABELS:
+            continue
+        for name in MY_DRIVE_NAMES:
+            candidate = Path(root) / name
+            if candidate.is_dir():
+                yield candidate
+        yield Path(root)
+
+
+def _home_drive_candidates():
+    home = Path.home()
+    for parent in (home / "Google Drive", home / "구글 드라이브", home / "GoogleDrive"):
+        for name in MY_DRIVE_NAMES:
+            yield parent / name
+    for name in MY_DRIVE_NAMES:
+        yield home / name
+
+
+def _pick_drive_root(candidates):
+    """후보 중 실제로 있는 폴더를 고른다. WEBSCRAP 결과가 이미 있는 곳을 먼저 쓴다."""
+    found = []
+    seen = set()
+    for candidate in candidates:
+        key = str(candidate).casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        try:
+            if candidate.is_dir():
+                found.append(candidate)
+        except OSError:
+            continue
+    if not found:
+        return None
+    for candidate in found:
+        try:
+            if (candidate / FOLDER_NAME).is_dir():
+                return candidate
+        except OSError:
+            continue
+    return found[0]
+
+
+def google_drive_root():
+    """구글 드라이브의 '내 드라이브' 폴더를 찾는다. 없으면 None."""
+    root = _pick_drive_root(_home_drive_candidates())
+    if root is not None:
+        return root
+    return _pick_drive_root(_google_drive_volume_roots())
+
+
+def output_folder():
+    """webscrap 과 webscrapall 이 함께 쓰는 저장 폴더와 그 근거를 돌려준다."""
+    override = (os.environ.get("WEBSCRAP_OUTPUT_DIR") or "").strip()
+    if override:
+        return Path(override).expanduser(), "WEBSCRAP_OUTPUT_DIR 환경 변수"
+    drive_dir = (os.environ.get("WEBSCRAP_DRIVE_DIR") or "").strip()
+    if drive_dir:
+        return Path(drive_dir).expanduser() / FOLDER_NAME, "WEBSCRAP_DRIVE_DIR 환경 변수"
+    drive = google_drive_root()
+    if drive is not None:
+        return drive / FOLDER_NAME, f"구글 드라이브({drive})"
+    return downloads_folder() / FOLDER_NAME, "다운로드 폴더 (구글 드라이브를 찾지 못함)"
+
+
 def save_pdf(url, output_dir=None, chrome=False, login=False, cdp_port=9222):
     os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", "0")
     from playwright.sync_api import sync_playwright
 
-    destination = Path(output_dir) if output_dir else downloads_folder() / "WEBSCRAP"
+    if output_dir:
+        destination = Path(output_dir)
+    else:
+        destination, source = output_folder()
+        print(f"저장 위치: {destination} [{source}]", flush=True)
     authenticated = chrome or login or is_naver_premium(url)
     with sync_playwright() as browser_api:
         browser = None
@@ -164,10 +275,16 @@ def main():
     parser.add_argument("--chrome", action="store_true", help="Connect to an already running debugging-enabled Chrome")
     parser.add_argument("--login", action="store_true", help="Open a login tab in the connected Chrome; do not save a PDF")
     parser.add_argument("--cdp-port", type=int, default=9222, help="Local Chrome debugging port (default: 9222)")
-    parser.add_argument("--output-dir", type=Path, help="Override Downloads/WEBSCRAP")
+    parser.add_argument("--output-dir", type=Path, help="Override the WEBSCRAP folder")
+    parser.add_argument("--where", action="store_true",
+                        help="저장 폴더만 확인하고 끝낸다 (구글 드라이브/다운로드 중 어디인지)")
     args = parser.parse_args()
     if not 1 <= args.cdp_port <= 65535:
         parser.error("--cdp-port must be between 1 and 65535.")
+    if args.where:
+        folder, source = output_folder()
+        print(f"{folder}  [{source}]")
+        return 0
     if not args.url:
         if not args.login:
             parser.error("A URL is required.")

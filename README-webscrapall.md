@@ -3,7 +3,7 @@
 네이버 카페 **게시판(메뉴) 주소** 또는 **네이버 프리미엄콘텐츠 채널 주소** 하나를 넣으면 그 안의 글을 **처음부터 끝까지 모두** 찾아,
 글마다 A4 PDF 파일 하나씩 만들어 저장하는 도구입니다. (카페 공지 글 및 미구독 유료 잠금 글은 제외합니다.)
 
-- 저장 위치는 `WEBSCRAP` 과 똑같이 Windows 다운로드 폴더 아래 `WEBSCRAP` 이고, 게시판 이름으로 하위 폴더를 만듭니다.
+- 저장 위치는 `WEBSCRAP` 과 똑같이 `webscrap.py` 의 `output_folder()` 를 그대로 씁니다 — 둘 다 **구글 드라이브 `내 드라이브\WEBSCRAP`** 에 저장하고, 게시판(채널)별 하위 폴더를 만듭니다. 구글 드라이브를 찾지 못할 때만 다운로드 폴더 아래 `WEBSCRAP` 을 씁니다.
 - `WEBSCRAP` 과 똑같이 **원격 디버깅이 켜진 Chrome**(`open-chrome.ps1`)의 네이버 로그인 상태를 사용합니다.
 - 이미 만든 글은 건너뛰므로, 중간에 멈추거나 다시 실행해도 이어서 받습니다.
 - headed Chrome 에서 PDF 가 만들어지도록 CDP `Page.printToPDF` 로 인쇄합니다. (`page.pdf()` 는 headless 전용)
@@ -43,7 +43,7 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
     ```
 
 3. 진행 상황이 글마다 출력되고, 끝나면 `완료: 저장 24개, 건너뜀 0개, 실패 0개` 처럼 요약됩니다.
-   만든 파일 경로도 각 줄에 찍힙니다.
+   만들어진 파일 경로도 각 줄에 찍히고, 시작할 때 `저장 위치: ... [구글 드라이브(...)]` 처럼 어느 폴더에 쓰는지 함께 보여 줍니다.
 
 프로필을 바꾸지 않고 실행하려면:
 
@@ -68,10 +68,13 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned
 ## 저장 규칙
 
 ```
-Downloads\WEBSCRAP\중고나라_자유 주제 커뮤니티\20261208_1132917814_글 제목.pdf
+내 드라이브\WEBSCRAP\중고나라_자유 주제 커뮤니티\20261208_1132917814_글 제목.pdf
 ```
 
-- 폴더: `{카페명}_{게시판명}` (`--no-subfolder` 로 끄면 `WEBSCRAP` 바로 아래에 저장)
+- root: `webscrap.py` 와 같은 `output_folder()` 결과 — 구글 드라이브 `내 드라이브\WEBSCRAP`
+  (`WEBSCRAP_OUTPUT_DIR`, `WEBSCRAP_DRIVE_DIR` 환경 변수로 위치를 바꿀 수 있고, `--output-dir` 이 가장 우선합니다.)
+- 하위 폴더: `{카페명}_{게시판명}` (`--no-subfolder` 로 끄면 `WEBSCRAP` 바로 아래에 저장)
+- 확인: `WEBSCRAPALL --where` 로 이 PC 에서 어디에 쓰는지 먼저 볼 수 있습니다.
 - 파일명: `{작성일 8자리}_{글번호}_{제목}.pdf` — 제목은 80자로 줄이고 `\ / : * ? " < > |` 같은 문자를 `_` 로 바꿉니다.
 - 이미 같은 글번호의 PDF 가 폴더에 있으면 건너뜁니다(`--force` 로 다시 만듦).
 - PDF 에는 글 제목·작성자·본문이 들어가고, 광고·관련 글·댓글 영역은 기본으로 뺍니다(`--with-comments` 로 댓글 포함,
@@ -81,7 +84,8 @@ Downloads\WEBSCRAP\중고나라_자유 주제 커뮤니티\20261208_1132917814_�
 
 | 옵션 | 설명 |
 | --- | --- |
-| `--output-dir PATH` | 저장 폴더 변경 (기본 `Downloads\WEBSCRAP`) |
+| `--output-dir PATH` | 저장 폴더 변경 (기본 `구글 드라이브\내 드라이브\WEBSCRAP`) |
+| `--where` | 저장 폴더만 확인하고 끝낸다 (`WEBSCRAP` 과 같은 결과인지 확인용) |
 | `--cdp-port N` | Chrome 디버깅 포트 (기본 9222) |
 | `--login` | 연결된 Chrome 에 네이버 로그인 탭을 열고, Enter 를 누르면 이어서 진행 |
 | `--limit N` | 최대 N개 글만 저장 |
@@ -109,6 +113,9 @@ WEBSCRAPALL "https://cafe.naver.com/f-e/cafes/12345678/menus/98765" --limit 3
 - **"본문이 나타나지 않았습니다"** — 삭제·비공개·등업 필요 글입니다. 그 글만 실패로 세고 다음 글로 넘어갑니다.
 - **PDF 가 하얗게 나온다** — `--scroll-seconds 40` 처럼 늘려 이미지 로딩 시간을 주고, `--no-clean` 으로 한 번 비교해 보세요.
 - **글이 너무 많다** — `--limit`, `--start-page`, `--end-page` 로 나눠 받으세요. 이미 받은 글은 건너뜁니다.
+- **`WEBSCRAPALL` 은 로컬(다운로드)에, `WEBSCRAP` 은 드라이브에 저장된다면** — `WEBSCRAP --where` 와 `WEBSCRAPALL --where` 를 실행해 두 결과를 비교하세요. 두 명령 모두 `output_folder()` 하나로 위치를 정하므로 **같은 경로가 나와야 합니다.** 구글 드라이브 데스크톱이 꺼져 있거나 경로를 찾지 못해 "다운로드 폴더 (구글 드라이브를 찾지 못함)" 로 나오면,
+  `$env:WEBSCRAP_DRIVE_DIR = 'C:\Users\<이름>\Google Drive\내 드라이브'` 처럼 위치를 지정한 뒤 다시 실행하세요. (PowerShell 창을 새로 열면 이 값은 사라집니다.)
+  예전에 다운로드 폴더에 받아 둔 PDF 는 드라이브의 `WEBSCRAP` 으로 옮겨 두면 이어집니다 — 이미 받은 글은 글번호로 찾아 건너뜁니다.
 
 ## Linux 에서 검증
 
